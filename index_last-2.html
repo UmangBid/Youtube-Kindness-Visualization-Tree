@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Natural Fractal Kindness Tree</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: linear-gradient(135deg, #0f0f23 0%, #1a1a3a 100%);
+      color: white;
+      text-align: center;
+      margin: 0;
+      padding: 10px;
+      overflow: hidden;
+    }
+    
+    .controls {
+      margin: 10px 0;
+      display: flex;
+      justify-content: center;
+      gap: 20px;
+      align-items: center;
+      z-index: 10;
+      position: relative;
+      flex-wrap: wrap;
+    }
+    
+    select, button {
+      font-size: 14px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid #444;
+      background: #2a2a4a;
+      color: white;
+      cursor: pointer;
+    }
+    
+    button:hover {
+      background: #3a3a5a;
+    }
+    
+    .zoom-controls {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    
+    .zoom-controls button {
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+    
+    #container {
+      width: 100vw;
+      height: calc(100vh - 140px);
+      position: relative;
+      overflow: hidden;
+      cursor: grab;
+    }
+    
+    #container.dragging {
+      cursor: grabbing;
+    }
+    
+    svg {
+      background: radial-gradient(circle at center, #1a1a3a 0%, #0f0f23 100%);
+      border: 1px solid #444;
+      border-radius: 8px;
+      width: 100%;
+      height: 100%;
+    }
+    
+    .stats {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      z-index: 10;
+    }
+    
+    .stat-item {
+      background: rgba(0, 0, 0, 0.7);
+      padding: 5px 10px;
+      border-radius: 4px;
+      min-width: 120px;
+      text-align: left;
+    }
+    
+    .year-label {
+      position: absolute;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 20px;
+      font-weight: bold;
+      color: #64C8FF;
+      text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+      z-index: 10;
+    }
+    
+    .zoom-info {
+      position: absolute;
+      bottom: 10px;
+      right: 10px;
+      font-size: 11px;
+      color: #aaa;
+      background: rgba(0, 0, 0, 0.7);
+      padding: 5px 10px;
+      border-radius: 4px;
+    }
+    
+    .size-info {
+      position: absolute;
+      top: 50px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 12px;
+      color: #999;
+      background: rgba(0, 0, 0, 0.5);
+      padding: 3px 8px;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body>
+  <h1>🌳 Natural Fractal Kindness Tree</h1>
+  
+  <div class="controls">
+    <select id="yearSelect"></select>
+    <button id="animateBtn">Start Animation</button>
+    <button id="resetBtn">Reset</button>
+    <div class="zoom-controls">
+      <button id="zoomIn">Zoom In</button>
+      <button id="zoomOut">Zoom Out</button>
+      <button id="resetZoom">Reset View</button>
+    </div>
+    <label>
+      Speed: <input type="range" id="speedSlider" min="1" max="10" value="5" style="width: 100px;">
+      <span id="speedValue">5</span>
+    </label>
+  </div>
+  
+  <div id="container">
+    <svg></svg>
+    
+    <div class="stats">
+      <div class="stat-item">Videos: <span id="videoCount">0</span></div>
+      <div class="stat-item">Comments: <span id="commentCount">0</span></div>
+      <div class="stat-item">Replies: <span id="replyCount">0</span></div>
+      <div class="stat-item">Sentiment: <span id="avgSentiment">0</span></div>
+      <div class="stat-item">Branches: <span id="branchCount">0</span></div>
+    </div>
+    
+    <div class="year-label" id="yearLabel">Year: -</div>
+    <div class="size-info" id="sizeInfo">Tree Growth: 0%</div>
+    
+    <div class="zoom-info">
+      Use mouse wheel to zoom, drag to pan
+    </div>
+  </div>
+
+  <script>
+    let svg, width, height, centerX, centerY;
+    let animationId = null;
+    let currentFrame = 0;
+    let isAnimating = false;
+    let currentData = {};
+    let animationSpeed = 5;
+    let treeGrowthHistory = {}; // Track cumulative growth
+    
+    // Zoom and pan state
+    let currentZoom = 1;
+    let panX = 0;
+    let panY = 0;
+    let isDragging = false;
+    let dragStart = { x: 0, y: 0, panX: 0, panY: 0 };
+    
+    // Initialize
+    initializeCanvas();
+    loadData();
+    setupZoomAndPan();
+    
+    function initializeCanvas() {
+      const container = document.getElementById('container');
+      width = container.clientWidth;
+      height = container.clientHeight;
+      centerX = width / 2;
+      centerY = height * 0.8; // Start tree lower on screen
+      
+      svg = d3.select("svg")
+        .attr("width", width)
+        .attr("height", height);
+        
+      // Handle resize
+      window.addEventListener('resize', () => {
+        setTimeout(() => {
+          width = container.clientWidth;
+          height = container.clientHeight;
+          centerX = width / 2;
+          centerY = height * 0.8;
+          svg.attr("width", width).attr("height", height);
+          
+          const currentYear = document.getElementById("yearSelect").value;
+          if (currentYear && !isAnimating) {
+            drawTree(currentYear);
+          }
+        }, 100);
+      });
+    }
+    
+    function setupZoomAndPan() {
+      const container = document.getElementById('container');
+      
+      const speedSlider = document.getElementById('speedSlider');
+      const speedValue = document.getElementById('speedValue');
+      
+      speedSlider.addEventListener('input', (e) => {
+        animationSpeed = parseInt(e.target.value);
+        speedValue.textContent = animationSpeed;
+      });
+      
+      // Zoom controls
+      document.getElementById('zoomIn').addEventListener('click', () => {
+        currentZoom = Math.min(currentZoom * 1.3, 5);
+        updateTransform();
+      });
+      
+      document.getElementById('zoomOut').addEventListener('click', () => {
+        currentZoom = Math.max(currentZoom / 1.3, 0.1);
+        updateTransform();
+      });
+      
+      document.getElementById('resetZoom').addEventListener('click', () => {
+        currentZoom = 1;
+        panX = 0;
+        panY = 0;
+        updateTransform();
+      });
+      
+      // Mouse wheel zoom
+      container.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const rect = container.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+        
+        const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
+        const newZoom = Math.max(0.1, Math.min(5, currentZoom * zoomFactor));
+        
+        const zoomChange = newZoom / currentZoom;
+        panX = mouseX - (mouseX - panX) * zoomChange;
+        panY = mouseY - (mouseY - panY) * zoomChange;
+        currentZoom = newZoom;
+        
+        updateTransform();
+      });
+      
+      // Pan functionality
+      container.addEventListener('mousedown', (e) => {
+        isDragging = true;
+        container.classList.add('dragging');
+        dragStart = {
+          x: e.clientX,
+          y: e.clientY,
+          panX: panX,
+          panY: panY
+        };
+      });
+      
+      container.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        
+        panX = dragStart.panX + (e.clientX - dragStart.x);
+        panY = dragStart.panY + (e.clientY - dragStart.y);
+        updateTransform();
+      });
+      
+      container.addEventListener('mouseup', () => {
+        isDragging = false;
+        container.classList.remove('dragging');
+      });
+      
+      container.addEventListener('mouseleave', () => {
+        isDragging = false;
+        container.classList.remove('dragging');
+      });
+    }
+    
+    function updateTransform() {
+      svg.select("g.tree-viewport")
+        .attr("transform", `translate(${panX}, ${panY}) scale(${currentZoom})`);
+    }
+    
+    function loadData() {
+      d3.json("youtube_growth_tree_upd.json").then(dataByYear => {
+        console.log("Loaded data:", dataByYear);
+        if (dataByYear && Object.keys(dataByYear).length > 0) {
+          initializeVisualization(dataByYear);
+        } else {
+          console.log("Data file empty, using sample data");
+          initializeVisualization(getSampleData());
+        }
+      }).catch(error => {
+        console.log("Could not load data file, using sample data", error);
+        initializeVisualization(getSampleData());
+      });
+    }
+    
+    function getSampleData() {
+      return {
+        "2020": {
+          "video1": [
+            { type: "comment", comment: "Great video!", sentiment: 0.8, likes: 100, votes: 5 },
+            { type: "reply", comment: "Thanks!", sentiment: 0.6, likes: 20, votes: 1 },
+            { type: "reply", comment: "Love it!", sentiment: 0.9, likes: 15, votes: 0 }
+          ]
+        },
+        "2021": {
+          "video2": [
+            { type: "comment", comment: "Amazing content", sentiment: 0.9, likes: 200, votes: 10 },
+            { type: "reply", comment: "I agree", sentiment: 0.5, likes: 30, votes: 2 },
+            { type: "reply", comment: "Exactly!", sentiment: 0.7, likes: 12, votes: 1 }
+          ],
+          "video3": [
+            { type: "comment", comment: "So helpful", sentiment: 0.8, likes: 150, votes: 8 },
+            { type: "reply", comment: "Glad it helped!", sentiment: 0.7, likes: 25, votes: 1 }
+          ]
+        },
+        "2022": {
+          "video4": [
+            { type: "comment", comment: "Love this", sentiment: 0.7, likes: 150, votes: 8 },
+            { type: "reply", comment: "Me too!", sentiment: 0.6, likes: 25, votes: 1 }
+          ],
+          "video5": [
+            { type: "comment", comment: "Beautiful", sentiment: 0.8, likes: 90, votes: 6 },
+            { type: "reply", comment: "Great stuff", sentiment: 0.7, likes: 14, votes: 0 }
+          ],
+          "video6": [
+            { type: "comment", comment: "Inspiring", sentiment: 0.9, likes: 180, votes: 12 },
+            { type: "reply", comment: "Totally!", sentiment: 0.8, likes: 22, votes: 1 }
+          ]
+        },
+        "2023": {
+          "video7": [
+            { type: "comment", comment: "Excellent work", sentiment: 0.9, likes: 300, votes: 15 },
+            { type: "reply", comment: "Amazing!", sentiment: 0.8, likes: 40, votes: 3 }
+          ],
+          "video8": [
+            { type: "comment", comment: "Mind-blown", sentiment: 0.95, likes: 250, votes: 20 },
+            { type: "reply", comment: "Same here", sentiment: 0.7, likes: 35, votes: 2 }
+          ],
+          "video9": [
+            { type: "comment", comment: "This is gold", sentiment: 0.85, likes: 400, votes: 25 },
+            { type: "reply", comment: "Pure gold!", sentiment: 0.9, likes: 50, votes: 4 }
+          ],
+          "video10": [
+            { type: "comment", comment: "Life changing", sentiment: 0.9, likes: 500, votes: 30 },
+            { type: "reply", comment: "Changed mine too", sentiment: 0.8, likes: 60, votes: 5 }
+          ]
+        },
+        "2024": {
+          "video11": [
+            { type: "comment", comment: "Keep it up!", sentiment: 0.6, likes: 120, votes: 7 },
+            { type: "reply", comment: "Will do", sentiment: 0.4, likes: 15, votes: 1 },
+            { type: "reply", comment: "Amazing work", sentiment: 0.8, likes: 25, votes: 2 }
+          ],
+          "video12": [
+            { type: "comment", comment: "Incredible!", sentiment: 0.95, likes: 800, votes: 40 },
+            { type: "reply", comment: "Best ever", sentiment: 0.9, likes: 100, votes: 8 },
+            { type: "reply", comment: "Absolutely!", sentiment: 0.85, likes: 75, votes: 6 }
+          ],
+          "video13": [
+            { type: "comment", comment: "Revolutionary", sentiment: 0.9, likes: 600, votes: 35 },
+            { type: "reply", comment: "Game changer", sentiment: 0.85, likes: 80, votes: 7 },
+            { type: "reply", comment: "This is it!", sentiment: 0.9, likes: 90, votes: 9 }
+          ],
+          "video14": [
+            { type: "comment", comment: "Perfect timing", sentiment: 0.8, likes: 300, votes: 20 },
+            { type: "reply", comment: "Needed this", sentiment: 0.75, likes: 45, votes: 3 },
+            { type: "reply", comment: "So relevant", sentiment: 0.7, likes: 35, votes: 2 }
+          ],
+          "video15": [
+            { type: "comment", comment: "Masterpiece", sentiment: 0.95, likes: 900, votes: 45 },
+            { type: "reply", comment: "Pure art", sentiment: 0.9, likes: 120, votes: 10 },
+            { type: "reply", comment: "Stunning", sentiment: 0.85, likes: 85, votes: 7 }
+          ],
+          "video16": [
+            { type: "comment", comment: "Phenomenal", sentiment: 0.9, likes: 700, votes: 38 },
+            { type: "reply", comment: "Beyond words", sentiment: 0.88, likes: 95, votes: 8 },
+            { type: "reply", comment: "Speechless", sentiment: 0.82, likes: 70, votes: 6 }
+          ]
+        }
+      };
+    }
+
+    function initializeVisualization(dataByYear) {
+      currentData = dataByYear;
+      
+      const yearSelect = document.getElementById("yearSelect");
+      const years = Object.keys(dataByYear).sort();
+      
+      // Clear existing options
+      yearSelect.innerHTML = "";
+      
+      if (years.length === 0) return;
+
+      // Add year options
+      years.forEach(year => {
+        const option = document.createElement("option");
+        option.value = year;
+        option.text = year;
+        yearSelect.appendChild(option);
+      });
+
+      // Build cumulative growth history - TREES NEVER SHRINK!
+      buildGrowthHistory(years);
+
+      // Event listeners
+      yearSelect.addEventListener("change", () => {
+        if (!isAnimating) {
+          drawTree(yearSelect.value);
+        }
+      });
+
+      document.getElementById("animateBtn").addEventListener("click", () => {
+        if (isAnimating) {
+          stopAnimation();
+        } else {
+          startGrowthAnimation(years);
+        }
+      });
+
+      document.getElementById("resetBtn").addEventListener("click", () => {
+        stopAnimation();
+        svg.selectAll("*").remove();
+        currentZoom = 1;
+        panX = 0;
+        panY = 0;
+        updateStats({ videos: 0, comments: 0, replies: 0, branches: 0, avgSentiment: "0.000" });
+        document.getElementById("yearLabel").textContent = "Year: -";
+        document.getElementById("sizeInfo").textContent = "Tree Growth: 0%";
+      });
+
+      // Draw initial tree
+      if (years.length > 0) {
+        yearSelect.value = years[0];
+        drawTree(years[0]);
+      }
+    }
+
+    function buildGrowthHistory(years) {
+      // Build cumulative data so tree NEVER shrinks
+      treeGrowthHistory = {};
+      let cumulativeData = [];
+      
+      years.forEach(year => {
+        // Add this year's data to cumulative
+        if (currentData[year]) {
+          Object.keys(currentData[year]).forEach(videoId => {
+            const videoData = currentData[year][videoId];
+            cumulativeData = cumulativeData.concat(videoData.map(entry => ({
+              ...entry,
+              video_id: videoId,
+              year: year
+            })));
+          });
+        }
+        
+        // Store cumulative snapshot for this year
+        treeGrowthHistory[year] = [...cumulativeData];
+      });
+      
+      console.log("Growth history built:", Object.keys(treeGrowthHistory).map(y => 
+        `${y}: ${treeGrowthHistory[y].length} total entries`
+      ));
+    }
+
+    function startGrowthAnimation(years) {
+      isAnimating = true;
+      document.getElementById("animateBtn").textContent = "Stop Animation";
+      currentFrame = 0;
+
+      function animate() {
+        if (!isAnimating) return;
+
+        const framesPerYear = Math.max(30, 150 - (animationSpeed * 12));
+        const yearIndex = Math.floor(currentFrame / framesPerYear) % years.length;
+        const selectedYear = years[yearIndex];
+        const progress = ((currentFrame / framesPerYear) % 1);
+        
+        drawTree(selectedYear, progress);
+        
+        currentFrame++;
+        animationId = requestAnimationFrame(animate);
+      }
+
+      animate();
+    }
+
+    function stopAnimation() {
+      isAnimating = false;
+      document.getElementById("animateBtn").textContent = "Start Animation";
+      if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+    }
+
+    function drawTree(selectedYear, growthProgress = 1) {
+      // Clear previous tree but preserve viewport group
+      svg.selectAll("g.tree-viewport").remove();
+      
+      // Create viewport group for zoom and pan
+      const viewport = svg.append("g")
+        .attr("class", "tree-viewport")
+        .attr("transform", `translate(${panX}, ${panY}) scale(${currentZoom})`);
+      
+      // Use cumulative data - tree NEVER shrinks!
+      const fullYearData = treeGrowthHistory[selectedYear] || [];
+      const targetLength = Math.floor(fullYearData.length * growthProgress);
+      const allEntries = fullYearData.slice(0, targetLength);
+
+      const videoIds = new Set(allEntries.map(e => e.video_id));
+      const comments = allEntries.filter(d => d.type === 'comment');
+      const replies = allEntries.filter(d => d.type === 'reply');
+      const videos = videoIds.size;
+      
+      const avgSentiment = allEntries.length > 0 
+        ? allEntries.reduce((sum, d) => sum + (+d.sentiment || 0), 0) / allEntries.length 
+        : 0;
+
+      document.getElementById("yearLabel").textContent = `Year: ${selectedYear}`;
+
+      if (allEntries.length === 0) {
+        updateStats({ videos: 0, comments: 0, replies: 0, branches: 0, avgSentiment: "0.000" });
+        document.getElementById("sizeInfo").textContent = "Tree Growth: 0%";
+        return;
+      }
+
+      // Draw natural tree
+      const treeGroup = viewport.append("g")
+        .attr("class", "tree")
+        .attr("transform", `translate(${centerX}, ${centerY})`);
+      
+      const branchCount = drawNaturalTree(treeGroup, allEntries, videos, comments.length, replies.length);
+      
+      // Calculate growth percentage
+      const maxEntries = Math.max(...Object.values(treeGrowthHistory).map(data => data.length));
+      const growthPercent = Math.round((allEntries.length / maxEntries) * 100);
+      
+      updateStats({
+        videos: videos,
+        comments: comments.length,
+        replies: replies.length,
+        branches: branchCount,
+        avgSentiment: avgSentiment.toFixed(3)
+      });
+      
+      document.getElementById("sizeInfo").textContent = `Tree Growth: ${growthPercent}%`;
+    }
+
+    function drawNaturalTree(group, entries, videoCount, commentCount, replyCount) {
+      console.log("Drawing natural tree with proper branching");
+      
+      // Calculate tree parameters based on data richness
+      const totalElements = videoCount + commentCount + replyCount;
+      const engagementLevel = entries.reduce((sum, e) => sum + (+e.likes || 0) + (+e.votes || 0), 0);
+      
+      // Tree scaling - grows naturally but stays manageable
+      const baseSize = Math.min(width, height) * 0.6; // Use 60% of smallest dimension
+      const scaleFactor = Math.min(2, 0.3 + (totalElements / 50)); // Progressive scaling
+      const maxRadius = baseSize * scaleFactor * 0.4; // Maximum spread
+      
+      console.log(`Tree params: baseSize=${baseSize}, scale=${scaleFactor}, maxRadius=${maxRadius}`);
+      
+      // Start with trunk
+      const trunkHeight = Math.min(200, 50 + totalElements * 3);
+      const trunkWidth = Math.max(7, Math.min(25, 8 + Math.sqrt(videoCount) * 3));
+      
+      group.append("rect")
+        .attr("x", -trunkWidth/2)
+        .attr("y", -trunkHeight)
+        .attr("width", trunkWidth)
+        .attr("height", trunkHeight)
+        .attr("fill", "#6E260E")
+        .attr("rx", trunkWidth/4);
+
+      // Draw natural root system
+      drawRootSystem(group, 0, 0, trunkWidth, videoCount);
+
+      // Draw branching system - this is the key part!
+      let branchCount = 0;
+      const treeStructure = generateTreeStructure(totalElements, maxRadius);
+      
+      treeStructure.forEach(branch => {
+        branchCount += drawBranch(group, 0, -trunkHeight/2, branch, entries, engagementLevel, 0);
+      });
+      
+      return branchCount;
+    }
+
+    function generateTreeStructure(totalElements, maxRadius) {
+      // Generate natural tree structure with branches in all directions
+      const baseStructure = [
+        // Main branches - spread naturally around the tree
+        { angle: -Math.PI/2, length: maxRadius * 0.6, thickness: 0.8, children: 3 },
+        { angle: -Math.PI/2 - 0.7, length: maxRadius * 0.5, thickness: 0.7, children: 2 },
+        { angle: -Math.PI/2 + 0.7, length: maxRadius * 0.5, thickness: 0.7, children: 2 },
+      ];
+      
+      // Add more branches as content grows
+      if (totalElements > 20) {
+        baseStructure.push(
+          { angle: -Math.PI/2 - 1.2, length: maxRadius * 0.4, thickness: 0.6, children: 2 },
+          { angle: -Math.PI/2 + 1.2, length: maxRadius * 0.4, thickness: 0.6, children: 2 }
+        );
+      }
+      
+      if (totalElements > 40) {
+        baseStructure.push(
+          { angle: -Math.PI/2 - 0.3, length: maxRadius * 0.45, thickness: 0.65, children: 2 },
+          { angle: -Math.PI/2 + 0.3, length: maxRadius * 0.45, thickness: 0.65, children: 2 }
+        );
+      }
+      
+      return baseStructure;
+    }
+
+    function drawBranch(group, startX, startY, branchDef, entries, engagementLevel, depth) {
+      if (depth > 6 || branchDef.length < 5) return 0;
+      
+      const endX = startX + Math.cos(branchDef.angle) * branchDef.length;
+      const endY = startY + Math.sin(branchDef.angle) * branchDef.length;
+      
+      const branchWidth = Math.max(0.5, branchDef.thickness * (15 - depth * 2));
+      const branchColor = depth < 2 ? "#D2691E" : (depth < 4 ? "#C04000" : "#228B22");
+      
+      // Draw the branch
+      group.append("line")
+        .attr("x1", startX)
+        .attr("y1", startY)
+        .attr("x2", endX)
+        .attr("y2", endY)
+        .attr("stroke", branchColor)
+        .attr("stroke-width", branchWidth)
+        .attr("stroke-linecap", "round")
+        .attr("opacity", 0.9);
+      
+      let totalBranches = 1;
+      
+      // Add elements to this branch
+      // #1: LEAVES ON SIDES
+      if (entries.length > 0 && depth > 1 && Math.random() < 0.6) {
+        const randomEntry = entries[Math.floor(Math.random() * entries.length)];
+        
+        if (randomEntry.type === "reply") {   // ✅ only replies = leaves
+          const t = 0.3 + Math.random() * 0.6; // 30–90% along branch
+          const leafX = startX + (endX - startX) * t;
+          const leafY = startY + (endY - startY) * t;
+
+          const offset = (Math.random() > 0.5 ? 1 : -1) * 6;
+          const dx = -(endY - startY);
+          const dy = endX - startX;
+          const len = Math.sqrt(dx*dx + dy*dy);
+          const sideX = leafX + (dx/len) * offset;
+          const sideY = leafY + (dy/len) * offset;
+
+          addTreeElement(group, sideX, sideY, randomEntry, depth);
+        }
+      }
+
+      // ==========================
+      // #2: FRUITS/FLOWERS AT TIPS
+      // ==========================
+      if (entries.length > 0 && depth > 1) {
+        const randomEntry = entries[Math.floor(Math.random() * entries.length)];
+        
+        if (randomEntry.type === "comment") {   // ✅ only comments = fruits/flowers
+          addTreeElement(group, endX, endY, randomEntry, depth);
+        }
+      }
+      
+      // Generate child branches naturally
+      if (branchDef.children > 0 && depth < 5) {
+        const childCount = Math.min(branchDef.children, 2 + Math.floor(Math.random() * 2));
+        
+        for (let i = 0; i < childCount; i++) {
+          const childAngle = branchDef.angle + 
+            (i - (childCount-1)/2) * (0.8 + Math.random() * 0.6) + 
+            (Math.random() - 0.5) * 0.4;
+          
+          const childLength = branchDef.length * (0.6 + Math.random() * 0.3);
+          const childThickness = branchDef.thickness * (0.7 + Math.random() * 0.2);
+          const childChildren = Math.max(0, branchDef.children - 1 - Math.floor(Math.random() * 2));
+          
+          const childBranch = {
+            angle: childAngle,
+            length: childLength,
+            thickness: childThickness,
+            children: childChildren
+          };
+          
+          totalBranches += drawBranch(group, endX, endY, childBranch, entries, engagementLevel, depth + 1);
+        }
+      }
+      
+      return totalBranches;
+    }
+
+    function drawRootSystem(group, x, y, trunkWidth, videoCount) {
+      const numRoots = Math.min(8, Math.max(4, Math.floor(Math.sqrt(videoCount)) + 3));
+      const rootBaseWidth = Math.max(2, trunkWidth * 0.4);
+      
+      for (let i = 0; i < numRoots; i++) {
+        const angle = Math.PI/2 + (i - (numRoots-1)/2) * 1.0/numRoots;
+        const length = 20 + Math.random() * 15;
+        drawRoot(group, x, y, angle, length, rootBaseWidth, 2);
+      }
+    }
+
+    function drawRoot(group, x, y, angle, length, width, depth) {
+      if (depth <= 0 || width < 1) return;
+      
+      const endX = x + Math.cos(angle) * length;
+      const endY = y + Math.sin(angle) * length;
+      
+      group.append("line")
+        .attr("x1", x).attr("y1", y)
+        .attr("x2", endX).attr("y2", endY)
+        .attr("stroke", "#8B0000")
+        .attr("stroke-width", width)
+        .attr("stroke-linecap", "round")
+        .attr("opacity", 0.7);
+        
+      if (depth > 1 && Math.random() < 0.7) {
+        const newLength = length * (0.5 + Math.random() * 0.3);
+        const newWidth = width * (0.6 + Math.random() * 0.2);
+        const angleVariation = 0.4 + Math.random() * 0.5;
+        
+        drawRoot(group, endX, endY, angle - angleVariation, newLength, newWidth, depth - 1);
+        if (Math.random() < 0.5) {
+          drawRoot(group, endX, endY, angle + angleVariation, newLength, newWidth, depth - 1);
+        }
+      }
+    }
+
+    function addTreeElement(group, x, y, entry, depth) {
+      const sentiment = +entry.sentiment || 0;
+      const engagement = (+entry.likes || 0) + (+entry.votes || 0);
+      
+      // FIXED SIZING - Much smaller, depth-appropriate elements
+      const baseSize = Math.max(1.5, 4 - depth * 0.4); // Smaller base size
+      const engagementMultiplier = 1 + Math.min(engagement / 300, 0.8); // Less dramatic scaling
+      const finalSize = Math.min(8, baseSize * engagementMultiplier); // Cap maximum size
+      
+      // Position with natural spread
+      const spreadRange = finalSize * 1.5;
+      const elementX = x + (Math.random() - 0.5) * spreadRange;
+      const elementY = y + (Math.random() - 0.5) * spreadRange;
+      
+      // LEAVES for replies - MORE VISIBLE, smaller individual leaves
+      if (entry.type === 'reply') {
+        const leafHue = 60 + sentiment * 50; // Green spectrum
+        const leafSaturation = 50 + sentiment * 40;
+        const leafLightness = 30 + sentiment * 30;
+        
+        // Create 2-4 small leaf elements for each reply
+        const leafCount = Math.max(3, Math.min(6, Math.floor(finalSize * 1.5)));
+        
+        for (let i = 0; i < leafCount; i++) {
+          const leafX = elementX + (Math.random() - 0.5) * finalSize * 0.8;
+          const leafY = elementY + (Math.random() - 0.5) * finalSize * 0.8;
+          const leafRadius = Math.max(2, Math.min(8, finalSize * (0.8 + Math.random() * 0.5)));
+          
+          // Create more visible leaves with better contrast
+          group.append("circle")
+            .attr("cx", leafX)
+            .attr("cy", leafY)
+            .attr("r", leafRadius)
+            .attr("fill", `hsl(${leafHue}, ${leafSaturation}%, ${leafLightness}%)`)
+            .attr("stroke", `hsl(${leafHue}, ${Math.min(90, leafSaturation + 30)}%, ${Math.max(10, leafLightness - 20)}%)`)
+            .attr("stroke-width", 0.8)
+            .attr("opacity", 0.85 + sentiment * 0.1);
+          
+          // Add small highlight to make leaves more visible
+          group.append("circle")
+            .attr("cx", leafX - leafRadius * 0.3)
+            .attr("cy", leafY - leafRadius * 0.3)
+            .attr("r", Math.max(0.5, leafRadius * 0.3))
+            .attr("fill", `hsl(${leafHue}, ${leafSaturation}%, ${Math.min(90, leafLightness + 40)}%)`)
+            .attr("opacity", 0.6);
+        }
+      }
+      
+      // FLOWERS for high positive sentiment - reasonably sized
+      if (sentiment > 0.7) {
+        const flowerSize = Math.max(2.5, Math.min(6, finalSize * (0.7 + sentiment * 0.4)));
+        const flowerX = elementX + (Math.random() - 0.5) * finalSize * 0.4;
+        const flowerY = elementY + (Math.random() - 0.5) * finalSize * 0.4;
+        
+        // Flower center
+        group.append("circle")
+          .attr("cx", flowerX)
+          .attr("cy", flowerY)
+          .attr("r", flowerSize * 0.35)
+          .attr("fill", "#FFD700")
+          .attr("stroke", "#FFA500")
+          .attr("stroke-width", 0.5)
+          .attr("opacity", 0.95);
+          
+        // Flower petals - fewer, more visible
+        const petalCount = 5;
+        const petalColors = ['#FF69B4', '#FF1493', '#FF6347', '#FFB6C1', '#FF4500'];
+        const petalColor = petalColors[Math.floor(Math.random() * petalColors.length)];
+        
+        for (let petal = 0; petal < petalCount; petal++) {
+          const petalAngle = (petal / petalCount) * Math.PI * 2;
+          const petalDistance = flowerSize * 0.7;
+          const petalX = flowerX + Math.cos(petalAngle) * petalDistance;
+          const petalY = flowerY + Math.sin(petalAngle) * petalDistance;
+          
+          group.append("circle")
+            .attr("cx", petalX)
+            .attr("cy", petalY)
+            .attr("r", Math.max(1.2, flowerSize * 0.25))
+            .attr("fill", petalColor)
+            .attr("stroke", petalColor)
+            .attr("stroke-width", 0.3)
+            .attr("opacity", 0.8);
+        }
+      }
+      
+      // FRUITS for high engagement - MUCH SMALLER
+      if (engagement > 50) {
+        const fruitSize = Math.max(2, Math.min(5, finalSize * (0.8 + Math.min(engagement / 500, 0.6)))); // Capped at 5px
+        const fruitX = elementX + (Math.random() - 0.5) * finalSize * 0.3;
+        const fruitY = elementY + (Math.random() - 0.5) * finalSize * 0.3;
+        
+        // Simpler fruit without complex gradients for better performance
+        const fruitColor = engagement > 200 ? "#FF6347" : "#FFA500"; // Simple color choice
+        
+        // Main fruit body - smaller and simpler
+        group.append("circle")
+          .attr("cx", fruitX)
+          .attr("cy", fruitY)
+          .attr("r", fruitSize)
+          .attr("fill", fruitColor)
+          .attr("stroke", "#8B4513")
+          .attr("stroke-width", 0.5)
+          .attr("opacity", 0.9);
+          
+        // Simple highlight
+        group.append("circle")
+          .attr("cx", fruitX - fruitSize * 0.2)
+          .attr("cy", fruitY - fruitSize * 0.2)
+          .attr("r", Math.max(0.5, fruitSize * 0.2))
+          .attr("fill", "#FFFFFF")
+
+          .attr("opacity", 0.4);
+          
+        // Small stem for realism
+        group.append("line")
+          .attr("x1", fruitX)
+          .attr("y1", fruitY - fruitSize)
+          .attr("x2", fruitX)
+          .attr("y2", fruitY - fruitSize - 3)
+          .attr("stroke", "#228B22")
+          .attr("stroke-width", 1.5)
+          .attr("stroke-linecap", "round");
+      }
+    }
+
+    function updateStats(stats) {
+      document.getElementById("videoCount").textContent = stats.videos || 0;
+      document.getElementById("commentCount").textContent = stats.comments || 0;
+      document.getElementById("replyCount").textContent = stats.replies || 0;
+      document.getElementById("branchCount").textContent = stats.branches || 0;
+      document.getElementById("avgSentiment").textContent = stats.avgSentiment || "0.000";
+    }
+  </script>
+</body>
+</html>

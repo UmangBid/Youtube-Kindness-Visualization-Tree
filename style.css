@@ -1,0 +1,10 @@
+body {
+    font-family: sans-serif;
+    background-color: #f5f5f5;
+    text-align: center;
+  }
+  
+  svg {
+    border: 1px solid #ccc;
+    background-color: white;
+  }  

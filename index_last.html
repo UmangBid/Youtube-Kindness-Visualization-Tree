@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Kindness Tree Visualization (Fractal Style)</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background-color: #f0f8ff;
+      text-align: center;
+    }
+    svg {
+      background-color: #ffffff;
+      border: 2px solid #ccc;
+      margin-top: 10px;
+    }
+    select {
+      font-size: 16px;
+      padding: 6px 10px;
+      margin-top: 10px;
+      border-radius: 5px;
+    }
+  </style>
+</head>
+<body>
+  <h2>🌳 Kindness Tree Visualization</h2>
+  <select id="yearSelect"></select>
+  <svg width="900" height="1000"></svg>
+
+  <script>
+    const svg = d3.select("svg");
+    const centerX = 450;
+    const baseY = 950;
+  
+    d3.json("youtube_growth_tree_upd.json").then(dataByYear => {
+      const yearSelect = document.getElementById("yearSelect");
+      const years = Object.keys(dataByYear).sort();
+  
+      if (years.length === 0) return;
+  
+      years.forEach(year => {
+        const option = document.createElement("option");
+        option.value = year;
+        option.text = year;
+        yearSelect.appendChild(option);
+      });
+  
+      yearSelect.addEventListener("change", () => {
+        drawTree(yearSelect.value);
+      });
+  
+      function drawTree(selectedYear) {
+        svg.selectAll("g.tree").remove();
+        const treeGroup = svg.append("g").attr("class", "tree");
+  
+        let allEntries = [];
+        years.forEach(y => {
+          if (y <= selectedYear) {
+            Object.values(dataByYear[y]).forEach(video => {
+              allEntries = allEntries.concat(video);
+            });
+          }
+        });
+  
+        const replyEntries = allEntries.filter(d => d.type === 'reply');
+        const replyCount = replyEntries.length;
+        const sentiments = allEntries
+          .map(d => +d.sentiment)
+          .filter(s => s > 0.05)
+          .sort((a, b) => b - a)
+          .slice(0, Math.ceil(replyCount * 0.3)); 
+  
+        const videoCount = new Set(allEntries.map(d => d.video_id)).size;
+  
+        const treeFeatures = {
+          stem: Math.min(400, 100 + videoCount * 25),
+          stemWidth: 14,
+          branches: Math.min(6, Math.max(3, Math.round(replyEntries.length / 5))),
+          roots: Math.min(8, 2 + Math.round(videoCount / 2)),
+          rootDepth: Math.min(100, 30 + videoCount * 8),
+          flowers: sentiments
+        };
+  
+        function drawRoot(x, y, angle, depth, length, width) {
+          if (depth <= 0) return;
+          const x2 = x + Math.cos(angle) * length;
+          const y2 = y + Math.sin(angle) * length;
+          treeGroup.append("line")
+            .attr("x1", x)
+            .attr("y1", y)
+            .attr("x2", x2)
+            .attr("y2", y2)
+            .attr("stroke", "#5C3A21")
+            .attr("stroke-width", width)
+            .attr("stroke-linecap", "round")
+            .attr("opacity", 0.85);
+          drawRoot(x2, y2, angle - 0.5, depth - 1, length * 0.75, width * 0.7);
+          drawRoot(x2, y2, angle + 0.5, depth - 1, length * 0.75, width * 0.7);
+        }
+  
+        function drawLeaf(x, y) {
+          const angle = Math.random() * 360;
+          treeGroup.append("ellipse")
+            .attr("cx", x)
+            .attr("cy", y)
+            .attr("rx", 6)
+            .attr("ry", 12)
+            .attr("fill", "#228B22")
+            .attr("opacity", 0.85)
+            .attr("transform", `rotate(${angle}, ${x}, ${y})`);
+        }
+  
+        function drawFlower(x, y, sentiment) {
+          const scale = 0.4 + Math.min(sentiment, 1);
+          const petalLength = 10 * scale;
+          const petalWidth = 4 * scale;
+          const petalCount = 5;
+          for (let i = 0; i < petalCount; i++) {
+            const angle = (2 * Math.PI / petalCount) * i;
+            const cx = x + Math.cos(angle) * petalLength / 2;
+            const cy = y + Math.sin(angle) * petalLength / 2;
+            treeGroup.append("ellipse")
+              .attr("cx", cx)
+              .attr("cy", cy)
+              .attr("rx", petalWidth)
+              .attr("ry", petalLength)
+              .attr("fill", "pink")
+              .attr("transform", `rotate(${angle * 180 / Math.PI}, ${cx}, ${cy})`)
+              .attr("opacity", 0.8);
+          }
+          treeGroup.append("circle")
+            .attr("cx", x)
+            .attr("cy", y)
+            .attr("r", 2.5 * scale)
+            .attr("fill", "gold");
+        }
+  
+        let flowerIndex = 0;
+        function drawBranch(x, y, angle, depth, length, width) {
+          if (depth <= 0) {
+            const numLeaves = Math.min(5, Math.ceil(replyEntries.length / 20));
+            for (let i = 0; i < numLeaves; i++) {
+              const offsetX = x + Math.cos(angle + i * 0.2) * 10;
+              const offsetY = y + Math.sin(angle + i * 0.2) * 10;
+              drawLeaf(offsetX, offsetY);
+            }
+            return;
+          }
+  
+          const x2 = x + Math.cos(angle) * length;
+          const y2 = y + Math.sin(angle) * length;
+  
+          treeGroup.append("line")
+            .attr("x1", x)
+            .attr("y1", y)
+            .attr("x2", x2)
+            .attr("y2", y2)
+            .attr("stroke", "#8B4513")
+            .attr("stroke-width", width)
+            .attr("stroke-linecap", "round");
+  
+            if (flowerIndex < Math.min(treeFeatures.flowers.length, replyEntries.length)) {
+            drawFlower((x + x2) / 2, (y + y2) / 2, treeFeatures.flowers[flowerIndex]);
+              flowerIndex++;
+            }
+  
+          const spread = Math.PI / 5;
+          drawBranch(x2, y2, angle - spread, depth - 1, length * 0.75, width * 0.7);
+          drawBranch(x2, y2, angle + spread, depth - 1, length * 0.75, width * 0.7);
+        }
+  
+        const stemTopY = baseY - treeFeatures.stem;
+        const stemPath = d3.path();
+        stemPath.moveTo(centerX - treeFeatures.stemWidth * 0.8, baseY);
+        stemPath.lineTo(centerX - treeFeatures.stemWidth * 0.3, stemTopY);
+        stemPath.lineTo(centerX + treeFeatures.stemWidth * 0.3, stemTopY);
+        stemPath.lineTo(centerX + treeFeatures.stemWidth * 0.8, baseY);
+        stemPath.closePath();
+        treeGroup.append("path").attr("d", stemPath.toString()).attr("fill", "saddlebrown");
+  
+        drawBranch(centerX, stemTopY, -Math.PI / 2, 3, 60, treeFeatures.stemWidth * 0.7);
+  
+        for (let i = 0; i < treeFeatures.roots; i++) {
+          const spread = 0.6;
+          const angle = Math.PI / 2 + (i - (treeFeatures.roots - 1) / 2) * spread;
+          drawRoot(centerX, baseY, angle, 3, treeFeatures.rootDepth, treeFeatures.stemWidth * 0.4);
+        }
+  
+        treeGroup.append("text")
+          .attr("x", centerX)
+          .attr("y", 40)
+          .text("Year: " + selectedYear)
+          .attr("font-size", "22px")
+          .attr("font-weight", "bold")
+          .attr("fill", "#333")
+          .attr("text-anchor", "middle");
+      }
+  
+      yearSelect.value = years[0];
+      drawTree(years[0]);
+    });
+  </script>
+</body>
+</html>

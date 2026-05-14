@@ -1,0 +1,796 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Fractal Kindness Tree Visualization</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: linear-gradient(135deg, #0f0f23 0%, #1a1a3a 100%);
+      color: white;
+      text-align: center;
+      margin: 0;
+      padding: 10px;
+      overflow: hidden;
+    }
+    
+    .controls {
+      margin: 10px 0;
+      display: flex;
+      justify-content: center;
+      gap: 20px;
+      align-items: center;
+      z-index: 10;
+      position: relative;
+    }
+    
+    select, button {
+      font-size: 14px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid #444;
+      background: #2a2a4a;
+      color: white;
+      cursor: pointer;
+    }
+    
+    button:hover {
+      background: #3a3a5a;
+    }
+    
+    #container {
+      width: 100vw;
+      height: calc(100vh - 120px);
+      position: relative;
+      overflow: hidden;
+    }
+    
+    svg {
+      background: radial-gradient(circle at center, #1a1a3a 0%, #0f0f23 100%);
+      border: 1px solid #444;
+      border-radius: 8px;
+      width: 100%;
+      height: 100%;
+    }
+    
+    .stats {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      z-index: 10;
+    }
+    
+    .stat-item {
+      background: rgba(0, 0, 0, 0.7);
+      padding: 5px 10px;
+      border-radius: 4px;
+      min-width: 120px;
+      text-align: left;
+    }
+    
+    .year-label {
+      position: absolute;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 20px;
+      font-weight: bold;
+      color: #64C8FF;
+      text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <h1>🌳 Fractal Kindness Tree</h1>
+  
+  <div class="controls">
+    <select id="yearSelect"></select>
+    <button id="animateBtn">Start Animation</button>
+    <button id="resetBtn">Reset</button>
+    <label>
+      Speed: <input type="range" id="speedSlider" min="1" max="10" value="5" style="width: 100px;">
+    </label>
+  </div>
+  
+  <div id="container">
+    <svg></svg>
+    
+    <div class="stats">
+      <div class="stat-item">Videos: <span id="videoCount">0</span></div>
+      <div class="stat-item">Comments: <span id="commentCount">0</span></div>
+      <div class="stat-item">Replies: <span id="replyCount">0</span></div>
+      <div class="stat-item">Sentiment: <span id="avgSentiment">0</span></div>
+    </div>
+    
+    <div class="year-label" id="yearLabel">Year: -</div>
+  </div>
+
+  <script>
+    let svg, width, height, centerX, baseY;
+    let animationId = null;
+    let currentFrame = 0;
+    let isAnimating = false;
+    let currentData = {};
+    
+    // Initialize
+    initializeCanvas();
+    loadData();
+    
+    function initializeCanvas() {
+      const container = document.getElementById('container');
+      width = container.clientWidth;
+      height = container.clientHeight;
+      centerX = width / 2;
+      baseY = height - 60;
+      
+      svg = d3.select("svg")
+        .attr("width", width)
+        .attr("height", height);
+        
+      // Handle resize
+      window.addEventListener('resize', () => {
+        setTimeout(() => {
+          width = container.clientWidth;
+          height = container.clientHeight;
+          centerX = width / 2;
+          baseY = height - 60;
+          svg.attr("width", width).attr("height", height);
+          
+          const currentYear = document.getElementById("yearSelect").value;
+          if (currentYear && !isAnimating) {
+            drawTree(currentYear);
+          }
+        }, 100);
+      });
+    }
+    
+    function loadData() {
+      d3.json("youtube_growth_tree_upd.json").then(dataByYear => {
+        console.log("Loaded data:", dataByYear);
+        if (dataByYear && Object.keys(dataByYear).length > 0) {
+          initializeVisualization(dataByYear);
+        } else {
+          console.error("Data file is empty or invalid");
+        }
+      }).catch(error => {
+        console.error("Could not load data file:", error);
+      });
+    }
+
+    function initializeVisualization(dataByYear) {
+      currentData = dataByYear;
+      console.log("Initializing with data:", currentData);
+      
+      const yearSelect = document.getElementById("yearSelect");
+      const years = Object.keys(dataByYear).sort();
+      
+      console.log("Available years:", years);
+      
+      // Clear existing options
+      yearSelect.innerHTML = "";
+      
+      if (years.length === 0) {
+        console.log("No years found in data");
+        return;
+      }
+
+      // Add year options
+      years.forEach(year => {
+        const option = document.createElement("option");
+        option.value = year;
+        option.text = year;
+        yearSelect.appendChild(option);
+      });
+
+      // Event listeners
+      yearSelect.addEventListener("change", () => {
+        if (!isAnimating) {
+          console.log("Year changed to:", yearSelect.value);
+          drawTree(yearSelect.value);
+        }
+      });
+
+      document.getElementById("animateBtn").addEventListener("click", () => {
+        if (isAnimating) {
+          stopAnimation();
+        } else {
+          startGrowthAnimation(years);
+        }
+      });
+
+      document.getElementById("resetBtn").addEventListener("click", () => {
+        stopAnimation();
+        svg.selectAll("*").remove();
+        updateStats({ videos: 0, comments: 0, replies: 0, avgSentiment: "0.000" });
+        document.getElementById("yearLabel").textContent = "Year: -";
+      });
+
+      // Draw initial tree
+      if (years.length > 0) {
+        yearSelect.value = years[0];
+        console.log("Drawing initial tree for year:", years[0]);
+        drawTree(years[0]);
+      }
+    }
+
+    function startGrowthAnimation(years) {
+      isAnimating = true;
+      document.getElementById("animateBtn").textContent = "Stop Animation";
+      currentFrame = 0;
+      console.log("Starting animation with years:", years);
+
+      function animate() {
+        if (!isAnimating) return;
+
+        const yearIndex = Math.floor((currentFrame / 100) % years.length);
+        const selectedYear = years[yearIndex];
+        const progress = ((currentFrame / 100) % 1);
+        
+        console.log(`Animation frame ${currentFrame}, year: ${selectedYear}, progress: ${progress}`);
+        drawTree(selectedYear, progress);
+        
+        currentFrame++;
+        animationId = requestAnimationFrame(animate);
+      }
+
+      animate();
+    }
+
+    function stopAnimation() {
+      isAnimating = false;
+      document.getElementById("animateBtn").textContent = "Start Animation";
+      if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+      console.log("Animation stopped");
+    }
+
+    // ✅ UPDATED: Fixed function with total engagement calculation
+    function calculateTreeDimensions(entries, videoCount, commentCount, replyCount) {
+      // Include all engagement metrics in trunk calculation
+      const totalLikes = entries.reduce((sum, e) => sum + (+e.likes || 0), 0);
+      const totalVotes = entries.reduce((sum, e) => sum + (+e.votes || 0), 0);
+      const totalEngagement = videoCount + commentCount + replyCount + Math.floor(totalLikes/10) + Math.floor(totalVotes/10);
+      
+      console.log(`Trunk calculation - Videos: ${videoCount}, Comments: ${commentCount}, Replies: ${replyCount}, Likes: ${totalLikes}, Votes: ${totalVotes}, Total: ${totalEngagement}`);
+      
+      const dataComplexity = Math.log10(Math.max(1, totalEngagement));
+      const treeHeight = 120 + (dataComplexity * 40);
+      const baseTrunkWidth = Math.max(8, Math.min(24, 8 + Math.sqrt(totalEngagement) * 0.5));
+      const maxDepth = Math.min(8, 3 + Math.floor(videoCount / 100));
+      
+      // Simulate branch growth to find the maximum spread
+      const bounds = { minX: 0, maxX: 0, minY: -treeHeight, maxY: 0 };
+      simulateBranches(0, -treeHeight, -Math.PI/2, treeHeight/2.5, baseTrunkWidth * 0.7, maxDepth, entries, bounds, maxDepth);
+      
+      return {
+        width: bounds.maxX - bounds.minX + 100,
+        height: bounds.maxY - bounds.minY + 60,
+        treeHeight: treeHeight,
+        baseTrunkWidth: baseTrunkWidth,
+        maxDepth: maxDepth
+      };
+    }
+
+    // Fixed simulation function - added maxDepth parameter and fixed year logic
+    function simulateBranches(x, y, angle, length, width, depth, entries, bounds, maxDepth) {
+      if (depth <= 0 || length < 8 || width < 0.5) return;
+      
+      const endX = x + Math.cos(angle) * length;
+      const endY = y + Math.sin(angle) * length;
+      
+      // Update bounds
+      bounds.minX = Math.min(bounds.minX, endX);
+      bounds.maxX = Math.max(bounds.maxX, endX);
+      bounds.minY = Math.min(bounds.minY, endY);
+      bounds.maxY = Math.max(bounds.maxY, endY);
+
+      if (depth > 1) {
+        // Calculate branching parameters
+        const dataDensity = entries.length / 50;
+        const sentimentVariance = calculateSentimentVariance(entries);
+        const engagementLevel = calculateEngagementLevel(entries);
+        
+        let actualBranches;
+        if (depth === maxDepth) {
+          // Main branches: one per year
+          const availableYears = Object.keys(currentData).sort();
+          actualBranches = Math.min(availableYears.length, 6); // Cap at 6 to prevent too many branches
+        } else {
+          // Keep existing sub-branch logic
+          const branchComplexity = Math.min(5, 2 + Math.floor(
+            (dataDensity * 0.3) + (sentimentVariance * 0.4) + (engagementLevel * 0.3) + (width * 0.1)
+          ));
+          actualBranches = Math.max(2, Math.min(branchComplexity, 
+            depth > 4 ? 3 : (depth > 2 ? 4 : 5)
+          ));
+        }
+        
+        const newLength = length * (0.6 + Math.random() * 0.15);
+        const newWidth = width * 0.72;
+        
+        let baseSpread;
+        if (depth === maxDepth) {
+          // Year branches: spread them evenly in a natural arc
+          baseSpread = Math.PI * 1.2 / Math.max(1, actualBranches - 1); // Spread across 216 degrees
+        } else {
+          baseSpread = Math.PI / (2.5 + depth * 0.3);
+        }
+        
+        for (let i = 0; i < actualBranches; i++) {
+        let branchAngle;
+        if (depth === maxDepth) {
+          // Year branches: evenly distributed (same as drawBranches logic)
+          const startAngle = angle - (Math.PI * 0.6);
+          branchAngle = startAngle + (i * baseSpread);
+          
+          // Filter entries for this specific year branch
+          const availableYears = Object.keys(currentData).sort();
+          const currentYear = availableYears[i % availableYears.length];
+          const yearEntries = entries.filter(e => e.year === currentYear);
+          
+          simulateBranches(endX, endY, branchAngle, newLength, newWidth, depth - 1, yearEntries, bounds, maxDepth);
+        } else {
+          // Sub-branches: natural variation
+          const spreadAngle = (i - (actualBranches-1)/2) * baseSpread;
+          const naturalVariation = (Math.random() - 0.5) * 0.3;
+          branchAngle = angle + spreadAngle + naturalVariation;
+          
+          simulateBranches(endX, endY, branchAngle, newLength, newWidth, depth - 1, entries, bounds, maxDepth);
+        }
+        }
+      }
+    }
+
+    function drawTree(selectedYear, growthProgress = 1) {
+      console.log(`Drawing tree for year: ${selectedYear}, progress: ${growthProgress}`);
+      
+      // Clear previous tree
+      svg.selectAll("g.tree").remove();
+      
+      // Process data - cumulative up to selected year
+      let allEntries = [];
+      let videoIds = new Set();
+      
+      Object.keys(currentData).forEach(year => {
+        if (year <= selectedYear) {
+          Object.keys(currentData[year]).forEach(videoId => {
+            videoIds.add(videoId);
+            const videoData = currentData[year][videoId];
+            allEntries = allEntries.concat(videoData.map(entry => ({
+              ...entry,
+              video_id: videoId,
+              year: year
+            })));
+          });
+        }
+      });
+
+      const targetLength = Math.floor(allEntries.length * growthProgress);
+      allEntries = allEntries.slice(0, targetLength);
+
+      const comments = allEntries.filter(d => d.type === 'comment');
+      const replies = allEntries.filter(d => d.type === 'reply');
+      const videos = videoIds.size;
+      
+      console.log(`Data: ${videos} videos, ${comments.length} comments, ${replies.length} replies`);
+      
+      const avgSentiment = allEntries.length > 0 
+        ? allEntries.reduce((sum, d) => sum + (+d.sentiment || 0), 0) / allEntries.length 
+        : 0;
+
+      updateStats({
+        videos: videos,
+        comments: comments.length,
+        replies: replies.length,
+        avgSentiment: avgSentiment.toFixed(3)
+      });
+      
+      document.getElementById("yearLabel").textContent = `Year: ${selectedYear}`;
+
+      if (allEntries.length === 0) {
+        console.log("No entries to display");
+        return;
+      }
+
+      // Calculate tree dimensions
+      const dimensions = calculateTreeDimensions(allEntries, videos, comments.length, replies.length);
+      console.log("Tree dimensions:", dimensions);
+      
+      // Calculate adaptive scaling
+      const availableWidth = width - 80;
+      const availableHeight = height - 160;
+      
+      const widthScale = availableWidth / dimensions.width;
+      const heightScale = availableHeight / dimensions.height;
+      const finalScale = Math.min(widthScale, heightScale, 1.5);
+      
+      console.log(`Scaling: width=${widthScale.toFixed(2)}, height=${heightScale.toFixed(2)}, final=${finalScale.toFixed(2)}`);
+      
+      // Create tree group
+      const treeGroup = svg.append("g")
+        .attr("class", "tree")
+        .attr("transform", `translate(${centerX}, ${height - 80}) scale(${finalScale})`);
+      
+      // Draw tree
+      drawTreeStructure(treeGroup, allEntries, videos, comments.length, replies.length, dimensions, finalScale);
+    }
+
+    function drawTreeStructure(group, entries, videoCount, commentCount, replyCount, dimensions, scale) {
+      console.log("Drawing tree structure with adaptive scaling");
+      
+      const { treeHeight, baseTrunkWidth, maxDepth } = dimensions;
+      
+      // Draw trunk with improved visibility
+      const trunkTop = -treeHeight;
+      group.append("rect")
+        .attr("x", -baseTrunkWidth/2)
+        .attr("y", trunkTop)
+        .attr("width", baseTrunkWidth)
+        .attr("height", treeHeight)
+        .attr("fill", "#8B4513")
+        .attr("stroke", "#654321")
+        .attr("stroke-width", 1)
+        .attr("rx", baseTrunkWidth/4)
+        .attr("opacity", 0.9);
+        
+      console.log(`Trunk: width=${baseTrunkWidth}, height=${treeHeight}, top=${trunkTop}`);
+
+      // Draw roots
+      drawRoots(group, 0, 0, videoCount, baseTrunkWidth);
+
+      // Draw branches
+      drawBranches(group, 0, trunkTop, -Math.PI/2, treeHeight/2.5, baseTrunkWidth * 0.7, maxDepth, entries, scale, maxDepth);
+    }
+
+    function drawRoots(group, x, y, count, trunkWidth) {
+      const numRoots = Math.min(8, Math.max(3, Math.floor(Math.sqrt(count)) + 2));
+      const rootBaseWidth = Math.max(2, trunkWidth * 0.3);
+      
+      for (let i = 0; i < numRoots; i++) {
+        const angle = Math.PI/2 + (i - (numRoots-1)/2) * 1.2/numRoots;
+        const length = 25 + Math.random() * 20;
+        drawRoot(group, x, y, angle, length, rootBaseWidth, 3);
+      }
+    }
+
+    function drawRoot(group, x, y, angle, length, width, depth) {
+      if (depth <= 0 || width < 1) return;
+      
+      const endX = x + Math.cos(angle) * length;
+      const endY = y + Math.sin(angle) * length;
+      
+      group.append("line")
+        .attr("x1", x).attr("y1", y)
+        .attr("x2", endX).attr("y2", endY)
+        .attr("stroke", "#654321")
+        .attr("stroke-width", width)
+        .attr("stroke-linecap", "round")
+        .attr("opacity", 0.7);
+        
+      if (depth > 1) {
+        const newLength = length * (0.6 + Math.random() * 0.2);
+        const newWidth = width * 0.7;
+        const angleVariation = 0.3 + Math.random() * 0.4;
+        drawRoot(group, endX, endY, angle - angleVariation, newLength, newWidth, depth - 1);
+        drawRoot(group, endX, endY, angle + angleVariation, newLength, newWidth, depth - 1);
+      }
+    }
+
+    function calculateSentimentVariance(entries) {
+      if (entries.length < 2) return 0;
+      const sentiments = entries.map(e => +e.sentiment || 0);
+      const avg = sentiments.reduce((a, b) => a + b, 0) / sentiments.length;
+      const variance = sentiments.reduce((acc, val) => acc + Math.pow(val - avg, 2), 0) / sentiments.length;
+      return Math.min(1, variance * 4);
+    }
+
+
+    function drawLeavesForVideo(group, startX, startY, angle, length, width, videoEntries, globalScale) {
+      const comments = videoEntries.filter(e => e.type === "comment");
+      const replies  = videoEntries.filter(e => e.type === "reply");
+      const total    = comments.length + replies.length;
+      if (total === 0) return;
+
+      // Scale-aware sizing (bigger when the whole tree is scaled down)
+      const invScale = 1 / Math.max(0.6, globalScale);   // don’t let it explode when zoomed in
+      const branchFactor = Math.max(0.8, Math.min(3, 0.5 + width)); // thicker branch → bigger leaves
+
+      // Cap DOM work and grow sublinearly with data size
+      const leafBudget = Math.min(
+        150,
+        Math.floor(6 + 20 * Math.log10(1 + total))
+      );
+
+      // End of the video branch
+      const endX = startX + Math.cos(angle) * length;
+      const endY = startY + Math.sin(angle) * length;
+
+      for (let i = 0; i < leafBudget; i++) {
+        // Place clusters mostly on the distal half of the branch (near the tip)
+        const bias = Math.pow(Math.random(), 0.7); // weight toward the tip
+        const t = 0.7 + bias * 0.3;              // from 55% to 100% of the branch
+        const baseX = startX + (endX - startX) * t;
+        const baseY = startY + (endY - startY) * t;
+
+        // Twig that leaves attach to (angle roughly perpendicular to branch)
+        const twigAngle = angle + (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.6);
+        const twigLength = (15 + Math.random() * 25) * invScale * branchFactor;
+
+        const twigX = baseX + Math.cos(twigAngle) * twigLength;
+        const twigY = baseY + Math.sin(twigAngle) * twigLength;
+
+        // Draw twig
+        group.append("line")
+          .attr("x1", baseX).attr("y1", baseY)
+          .attr("x2", twigX).attr("y2", twigY)
+          .attr("stroke", "#2c8c2c")
+          .attr("stroke-width", 0.7 * invScale)
+          .attr("stroke-linecap", "round")
+          .attr("opacity", 0.8);
+
+        // 4–6 leaves per cluster
+        const leavesInCluster = 5 + Math.floor(Math.random() * 4);
+        for (let j = 0; j < leavesInCluster; j++) {
+          // Sample an entry: comments (bigger/brighter), replies (smaller/darker)
+          const pickComment = Math.random() < (comments.length / Math.max(1, total));
+          const e = pickComment
+            ? comments[Math.floor(Math.random() * comments.length)]
+            : replies[Math.floor(Math.random() * replies.length)];
+
+          const sent = +(e?.sentiment || 0);
+          const isReply = e?.type === "reply";
+
+          const hue = 90 + sent * 40; // more positive → more vivid green
+          const baseLeaf = (isReply ? 1.6 : 2.2) * invScale * (0.5 + 0.2 * branchFactor);
+
+          // Spread leaves around twig tip so they don’t sit on the branch line
+          const r = (3 + Math.random() * 5) * invScale * (0.6 + 0.3 * branchFactor);
+          const a = Math.random() * 2 * Math.PI;
+          const lx = twigX + Math.cos(a) * r;
+          const ly = twigY + Math.sin(a) * r;
+
+          group.append("ellipse")
+            .attr("cx", lx)
+            .attr("cy", ly)
+            .attr("rx", baseLeaf * 1.25)
+            .attr("ry", baseLeaf * 0.85)
+            .attr("fill", `hsl(${hue}, 65%, ${isReply ? 32 : 46}%)`)
+            .attr("stroke", `hsl(${hue}, 70%, 25%)`)
+            .attr("stroke-width", 0.25 * invScale)
+            .attr("opacity", 0.95)
+            .attr("transform", `rotate(${Math.random() * 360} ${lx} ${ly})`);
+        }
+      }
+    }
+
+
+    function calculateEngagementLevel(entries) {
+      if (entries.length === 0) return 0;
+      const totalEngagement = entries.reduce((sum, e) => sum + (+e.likes || 0) + (+e.votes || 0), 0);
+      const avgEngagement = totalEngagement / entries.length;
+      return Math.min(1, avgEngagement / 100);
+    }
+
+    // ✅ NEW: Video-level fruit placement function
+    function addVideoFruits(group, x, y, angle, length, clusterEntries, globalScale) {
+      // Group entries by video and calculate total likes per video
+      const videosByLikes = d3.rollup(
+        clusterEntries, 
+        entries => d3.sum(entries, d => +d.likes || 0),
+        d => d.video_id
+      );
+      
+      // Get top 10 videos by likes
+      const topVideos = Array.from(videosByLikes.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10);
+      
+      if (topVideos.length === 0) return;
+      
+      const endX = x + Math.cos(angle) * length;
+      const endY = y + Math.sin(angle) * length;
+      
+      topVideos.forEach(([videoId, totalLikes], i) => {
+        const fruitSize = 4 + Math.min(8, Math.sqrt(totalLikes) * 0.5);
+        const spreadRadius = 20 + i * 8;
+        const fruitAngle = angle + (i - 4.5) * 0.3; // Spread around branch tip
+        
+        const fruitX = endX + Math.cos(fruitAngle) * spreadRadius;
+        const fruitY = endY + Math.sin(fruitAngle) * spreadRadius;
+        
+        const fruitId = `fruit-${videoId}-${Math.random().toString(36).substr(2, 5)}`;
+        const defs = svg.select("defs").empty() ? svg.append("defs") : svg.select("defs");
+        
+        const gradient = defs.append("radialGradient")
+          .attr("id", fruitId)
+          .attr("cx", "30%")
+          .attr("cy", "30%");
+          
+        gradient.append("stop")
+          .attr("offset", "0%")
+          .attr("stop-color", "#FFD700");
+          
+        gradient.append("stop")
+          .attr("offset", "100%")
+          .attr("stop-color", "#FF8C00");
+        
+        group.append("circle")
+          .attr("cx", fruitX)
+          .attr("cy", fruitY)
+          .attr("r", fruitSize)
+          .attr("fill", `url(#${fruitId})`)
+          .attr("stroke", "#FF6600")
+          .attr("stroke-width", 0.8)
+          .attr("opacity", 0.95)
+          .attr("title", `Video: ${videoId}, Likes: ${totalLikes}`);
+      });
+    }
+
+    // Fixed drawBranches function with proper maxDepth parameter
+    function drawBranches(group, x, y, angle, length, width, depth, entries, globalScale, maxDepth) {
+      if (depth <= 0 || length < 8 || width < 0.5) return;
+      
+      const endX = x + Math.cos(angle) * length;
+      const endY = y + Math.sin(angle) * length;
+      
+      // Draw branch with depth-appropriate color and improved visibility
+      const branchColor = depth === maxDepth ? "#8B4513" : (depth > 2 ? "#228B22" : "#654321");
+      const branchWidth = Math.max(1, width); // Ensure minimum width of 1
+      
+      console.log(`Drawing branch at depth ${depth}/${maxDepth}, color: ${branchColor}, width: ${branchWidth}`);
+      
+      group.append("line")
+        .attr("x1", x).attr("y1", y)
+        .attr("x2", endX).attr("y2", endY)
+        .attr("stroke", branchColor)
+        .attr("stroke-width", branchWidth)
+        .attr("stroke-linecap", "round")
+        .attr("opacity", 0.9);
+
+      // Add elements (optional leaves/flowers/fruits later)
+      const elementProbability = Math.min(0.5, 0.15 + (entries.length / 80));
+      if (entries.length > 0 && Math.random() < elementProbability) {
+        const entry = entries[Math.floor(Math.random() * entries.length)];
+        addElement(group, endX, endY, entry, depth, globalScale);
+      }
+
+      // Branching logic
+      if (depth > 1) {
+        if (depth === maxDepth) {
+          // ==== YEAR MAIN-BRANCHES ====
+          const availableYears = Object.keys(currentData).sort();
+          const yearCount = availableYears.length;
+          const baseSpread = Math.PI * 1.2 / Math.max(1, yearCount - 1);
+
+          availableYears.forEach((year, i) => {
+            // Add slight natural variation to year branch angles
+            const baseYearAngle = angle - (Math.PI * 0.6) + (i * baseSpread);
+            const yearAngleJitter = (Math.random() - 0.5) * 0.15; // Small variation
+            const yearAngle = baseYearAngle + yearAngleJitter;
+
+            // Filter entries for this year only
+            const yearEntries = entries.filter(e => e.year === year);
+            
+            console.log(`Year ${year}: ${yearEntries.length} entries, ${new Set(yearEntries.map(e => e.video_id)).size} videos`);
+
+            // Calculate year-specific dimensions with natural variation
+            const yearVideos = new Set(yearEntries.map(e => e.video_id)).size;
+            const baseYearLength = Math.max(40, length * (0.6 + Math.min(0.4, yearVideos / 20)));
+            const baseYearWidth = Math.max(2, width * (0.6 + Math.min(0.3, yearEntries.length / 500)));
+
+            // Add natural growth variation
+            const yearLength = baseYearLength * (0.95 + Math.random() * 0.1); // ±5% variation
+            const yearWidth = baseYearWidth * (0.9 + Math.random() * 0.2); // ±10% variation
+
+            if (yearEntries.length > 0) {
+              drawBranches(
+                group,
+                endX, endY,
+                yearAngle,
+                yearLength,
+                yearWidth,
+                depth - 1,
+                yearEntries,
+                globalScale,
+                maxDepth
+              );
+            }
+          });
+
+        } else if (depth === maxDepth - 1) {
+          // ✅ FIXED: Individual video sub-branches (working system)
+          const videosByYear = d3.group(entries, d => d.video_id);
+          let videoList = Array.from(videosByYear.entries());
+          const totalVideos = videoList.length;
+
+          // Sort videos by engagement (likes + comments)
+          videoList.sort((a, b) => {
+            const engagementA = d3.sum(a[1], d => (d.likes || 0)) + a[1].length;
+            const engagementB = d3.sum(b[1], d => (d.likes || 0)) + b[1].length;
+            return d3.descending(engagementA, engagementB);
+          });
+
+          // Limit to prevent too many branches
+          const maxVideos = Math.min(50, totalVideos);
+          videoList = videoList.slice(0, maxVideos);
+
+          // Dynamic fan spread
+          const baseSpread = Math.PI / 18; // ~10° minimum
+          const growthFactor = Math.PI / 50; // controls widening
+          const totalSpread = baseSpread + growthFactor * Math.log(totalVideos + 1);
+
+          videoList.forEach(([vid, videoEntries], i) => {
+            const commentCount = videoEntries.filter(e => e.type === "comment").length;
+
+            // Add natural variation to angle
+            const baseVideoAngle = angle - totalSpread/2 + (i / videoList.length) * totalSpread;
+            const angleJitter = (Math.random() - 0.5) * 0.2; // ±0.1 radian variation
+            const videoAngle = baseVideoAngle + angleJitter;
+
+            // Add natural variation to dimensions
+            const videoWidth = 1.5 + Math.sqrt(commentCount) * 0.4 + (Math.random() - 0.5) * 0.3;
+            const baseVideoLength = 40 + Math.min(180, commentCount * 1.2);
+            const lengthJitter = (Math.random() - 0.5) * 20; // ±10 pixel variation
+            const videoLength = Math.max(30, baseVideoLength + lengthJitter);
+
+            // Draw the video sub-branch
+            drawBranches(group, endX, endY, videoAngle, videoLength, videoWidth, depth - 1, videoEntries, globalScale, maxDepth);
+
+            // Draw leaves for this video
+            drawLeavesForVideo(group, endX, endY, videoAngle, videoLength, videoWidth, videoEntries, globalScale);
+          });
+        }
+        // End of branching logic - video branches are terminal
+      }
+    }
+
+    function addElement(group, x, y, entry, depth, globalScale) {
+      const sentiment = +entry.sentiment || 0;
+      const engagement = (+entry.likes || 0) + (+entry.votes || 0);
+      
+      const depthScale = Math.pow(0.85, Math.max(0, depth - 2));
+      const adaptiveScale = Math.max(0.3, Math.min(2, 1 / globalScale * 0.8));
+      const baseSize = Math.max(0.8, 3 * depthScale * adaptiveScale);
+      const positionSpread = baseSize * 1.2;
+      
+      const elementX = x + (Math.random() - 0.5) * positionSpread;
+      const elementY = y + (Math.random() - 0.5) * positionSpread;
+      
+      // LEAVES for replies
+      // if (entry.type === 'reply') {
+      //   const leafHue = sentiment > 0.3 ? 80 + sentiment * 40 : 60;
+      //   const leafSize = baseSize * 0.8;
+        
+      //   group.append("ellipse")
+      //     .attr("cx", elementX)
+      //     .attr("cy", elementY)
+      //     .attr("rx", leafSize * 1.2)
+      //     .attr("ry", leafSize * 0.8)
+      //     .attr("fill", `hsl(${leafHue}, 65%, 45%)`)
+      //     .attr("stroke", `hsl(${leafHue}, 70%, 35%)`)
+      //     .attr("stroke-width", 0.3)
+      //     .attr("opacity", 0.85)
+      //     .attr("transform", `rotate(${Math.random() * 360} ${elementX} ${elementY})`);
+      // }
+      
+      // ✅ REMOVED: Probability-based flowers and fruits
+      // These are now handled at video-cluster level in addVideoFruits function
+    }
+
+    function updateStats(stats) {
+      document.getElementById("videoCount").textContent = stats.videos || 0;
+      document.getElementById("commentCount").textContent = stats.comments || 0;
+      document.getElementById("replyCount").textContent = stats.replies || 0;
+      document.getElementById("avgSentiment").textContent = stats.avgSentiment || "0.000";
+    }
+  </script>
+</body>
+</html>
